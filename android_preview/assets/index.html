@@ -1,0 +1,764 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Volleyball 3D</title>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0f172a; color: #f8fafc; font-family: system-ui, -apple-system, Roboto, sans-serif; touch-action: none; }
+    #app { position: relative; width: 100%; height: 100%; }
+    canvas { display: block; width: 100%; height: 100%; }
+
+    /* Compact floating HUD */
+    #hud {
+      position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
+      display: flex; align-items: center; gap: 12px;
+      background: rgba(15, 23, 42, 0.78); border: 1px solid rgba(255,255,255,0.18);
+      backdrop-filter: blur(6px); border-radius: 999px; padding: 5px 16px;
+      pointer-events: none; z-index: 10;
+    }
+    .team-score { display: flex; align-items: center; gap: 6px; font-weight: 800; font-size: 20px; font-variant-numeric: tabular-nums; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; }
+    .dot-home { background: #3b82f6; }
+    .dot-away { background: #ef4444; }
+    .mid-info { text-align: center; line-height: 1.1; }
+    #setsText { font-size: 11px; font-weight: 700; color: #e2e8f0; letter-spacing: 0.06em; }
+    #serveTouch { font-size: 10px; color: #94a3b8; font-weight: 600; }
+
+    /* Corner toolbar */
+    #toolbar {
+      position: absolute; top: 8px; right: 12px;
+      display: flex; align-items: center; gap: 6px; z-index: 15;
+    }
+    .pill {
+      background: rgba(15, 23, 42, 0.78); color: #f8fafc;
+      border: 1px solid rgba(255,255,255,0.22); border-radius: 999px;
+      padding: 6px 10px; font-size: 11px; font-weight: 700;
+    }
+    #toolbar select {
+      background: rgba(15, 23, 42, 0.85); color: #f8fafc;
+      border: 1px solid rgba(255,255,255,0.22); border-radius: 999px;
+      padding: 5px 8px; font-size: 11px; font-weight: 700;
+    }
+
+    #modeBadge {
+      position: absolute; top: 8px; left: 12px; z-index: 15;
+      display: flex; align-items: center; gap: 6px;
+    }
+    #callout {
+      position: absolute; top: 56px; left: 50%; transform: translateX(-50%);
+      font-size: 24px; font-weight: 900; letter-spacing: 0.05em;
+      color: #fde047; text-shadow: 0 2px 10px rgba(0,0,0,0.85);
+      pointer-events: none; opacity: 0; transition: opacity 0.14s ease; z-index: 12;
+      white-space: nowrap;
+    }
+
+    /* Floating thumbstick on left */
+    #joyZone {
+      position: absolute; bottom: 0; left: 0; width: 42%; height: 68%;
+      z-index: 14; touch-action: none;
+    }
+    #joyBase {
+      position: absolute; bottom: 26px; left: 32px; width: 116px; height: 116px;
+      border-radius: 50%; background: rgba(255,255,255,0.12);
+      border: 2px solid rgba(255,255,255,0.28); pointer-events: none;
+      display: flex; align-items: center; justify-content: center;
+    }
+    #joyKnob {
+      width: 48px; height: 48px; border-radius: 50%;
+      background: rgba(255,255,255,0.48); border: 2px solid rgba(255,255,255,0.8);
+      transform: translate(0px, 0px);
+    }
+
+    /* Action buttons on right */
+    #actions {
+      position: absolute; bottom: 24px; right: 26px;
+      display: flex; align-items: flex-end; gap: 14px; z-index: 15;
+    }
+    .act-btn {
+      border-radius: 50%; border: 2px solid rgba(255,255,255,0.4);
+      color: #fff; font-weight: 900; display: flex; align-items: center; justify-content: center;
+      box-shadow: 0 6px 18px rgba(0,0,0,0.4);
+      transition: transform 0.06s ease;
+    }
+    .act-btn:active { transform: scale(0.92); }
+    #jumpBtn { width: 68px; height: 68px; font-size: 13px; background: rgba(37, 99, 235, 0.88); }
+    #hitBtn  { width: 88px; height: 88px; font-size: 15px; background: rgba(22, 163, 74, 0.92); }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <canvas id="courtCanvas"></canvas>
+
+    <div id="modeBadge">
+      <button id="demoBtn" class="pill">AIvAI</button>
+      <button id="autoBtn" class="pill">AUTO: ON</button>
+      <button id="sfxBtn" class="pill">SFX: ON</button>
+    </div>
+
+    <div id="hud">
+      <div class="team-score"><span class="dot dot-home"></span><span id="homeScore">00</span></div>
+      <div class="mid-info">
+        <div id="setsText">SETS 0 - 0</div>
+        <div id="serveTouch">SERVE: HOME • T0/3</div>
+      </div>
+      <div class="team-score"><span id="awayScore">00</span><span class="dot dot-away"></span></div>
+    </div>
+
+    <div id="toolbar">
+      <select id="diffSelect" aria-label="AI Difficulty">
+        <option value="0">EASY</option>
+        <option value="1" selected>MED</option>
+        <option value="2">HARD</option>
+        <option value="3">PRO</option>
+      </select>
+      <button id="resetBtn" class="pill">RESET</button>
+    </div>
+
+    <div id="callout"></div>
+
+    <div id="joyZone">
+      <div id="joyBase"><div id="joyKnob"></div></div>
+    </div>
+
+    <div id="actions">
+      <button id="jumpBtn" class="act-btn">JUMP</button>
+      <button id="hitBtn" class="act-btn">SERVE</button>
+    </div>
+  </div>
+
+  <script>
+    const COURT_W = 9.0, HALF_W = 4.5, COURT_L = 18.0, HALF_L = 9.0;
+    const ATTACK_Z = 3.0, NET_TOP = 2.43, NET_BOT = 1.43, BALL_R = 0.105;
+    const GRAVITY = -9.81, AIR_DRAG = 0.18, MAGNUS = 0.045;
+    const ROLES = ['S', 'OH1', 'MB1', 'OPP', 'OH2', 'MB2'];
+    const TARGET_PTS = 15;
+
+    const canvas = document.getElementById('courtCanvas');
+    const ctx = canvas.getContext('2d');
+    const homeScoreEl = document.getElementById('homeScore');
+    const awayScoreEl = document.getElementById('awayScore');
+    const setsTextEl = document.getElementById('setsText');
+    const serveTouchEl = document.getElementById('serveTouch');
+    const calloutEl = document.getElementById('callout');
+    const hitBtn = document.getElementById('hitBtn');
+    const jumpBtn = document.getElementById('jumpBtn');
+    const diffSelect = document.getElementById('diffSelect');
+    const demoBtn = document.getElementById('demoBtn');
+    const autoBtn = document.getElementById('autoBtn');
+    const sfxBtn = document.getElementById('sfxBtn');
+    const joyZone = document.getElementById('joyZone');
+    const joyBase = document.getElementById('joyBase');
+    const joyKnob = document.getElementById('joyKnob');
+
+    let watchAI = false, autoAssist = true, sfxEnabled = true;
+    let calloutTimer = 0, shake = 0, spikeMeterPhase = 0;
+    const joy = { active: false, id: null, cx: 0, cy: 0, x: 0, y: 0 };
+    const keys = { left: false, right: false, up: false, down: false };
+    const puffs = [];
+
+    // Lightweight Web Audio synthesizer (zero external audio files)
+    let audioCtx = null;
+    function ensureAudio() {
+      if (!sfxEnabled) return null;
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) audioCtx = new AC();
+      }
+      if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      return audioCtx;
+    }
+    function playSfx(kind) {
+      const ac = ensureAudio();
+      if (!ac) return;
+      const now = ac.currentTime;
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.connect(gain); gain.connect(ac.destination);
+      if (kind === 'spike') {
+        osc.type = 'triangle'; osc.frequency.setValueAtTime(220, now); osc.frequency.exponentialRampToValueAtTime(55, now + 0.11);
+        gain.gain.setValueAtTime(0.32, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+        osc.start(now); osc.stop(now + 0.13);
+      } else if (kind === 'block') {
+        osc.type = 'square'; osc.frequency.setValueAtTime(160, now); osc.frequency.exponentialRampToValueAtTime(48, now + 0.09);
+        gain.gain.setValueAtTime(0.18, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+        osc.start(now); osc.stop(now + 0.11);
+      } else if (kind === 'whistle') {
+        osc.type = 'sine'; osc.frequency.setValueAtTime(2600, now); osc.frequency.setValueAtTime(2850, now + 0.08);
+        gain.gain.setValueAtTime(0.08, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+        osc.start(now); osc.stop(now + 0.25);
+      } else {
+        osc.type = 'sine'; osc.frequency.setValueAtTime(190, now); osc.frequency.exponentialRampToValueAtTime(95, now + 0.07);
+        gain.gain.setValueAtTime(0.16, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+        osc.start(now); osc.stop(now + 0.09);
+      }
+    }
+    function haptic(ms) {
+      if (window.AndroidHaptics && typeof window.AndroidHaptics.vibrate === 'function') {
+        window.AndroidHaptics.vibrate(ms);
+      } else if (navigator.vibrate) {
+        navigator.vibrate(ms);
+      }
+    }
+
+    const state = {
+      phase: 'PreServe', servingTeam: 'Home', lastTouchTeam: 'Home', lastTouchId: -1,
+      touchCount: 0, isServeFlight: false, homePts: 0, awayPts: 0, homeSets: 0, awaySets: 0,
+      phaseTimer: 0, aiServeTimer: -1, activePlayerId: 0
+    };
+    const ball = { x: 0, y: 1.4, z: -9.2, vx: 0, vy: 0, vz: 0, sx: 0, sy: 0, sz: 0, inPlay: false, predX: 0, predZ: 0 };
+
+    function zoneBase(zone, side, servingBehind = false) {
+      let x = 0, z = 0;
+      switch (zone) {
+        case 1: x = 2.7; z = servingBehind ? -9.55 : -6.4; break;
+        case 2: x = 2.7; z = -2.2; break;
+        case 3: x = 0.0; z = -1.6; break;
+        case 4: x = -2.7; z = -2.2; break;
+        case 5: x = -2.7; z = -6.4; break;
+        default: x = 0.0; z = -7.0; break;
+      }
+      if (side === 'Away') { x = -x; z = -z; }
+      return { x, z };
+    }
+    function makeRoster(side) {
+      const idBase = side === 'Home' ? 0 : 100;
+      return ROLES.map((role, i) => ({
+        id: idBase + i, side, role, baseRole: role, isLibero: false, zone: i + 1,
+        x: 0, y: 0, z: 0, vy: 0, cd: 0, diveT: 0, diveDx: 0, diveDz: 0,
+        speed: role === 'S' ? 6.0 : 5.7, jumpH: role.startsWith('MB') ? 1.05 : 0.96
+      }));
+    }
+    const home = makeRoster('Home');
+    const away = makeRoster('Away');
+    const rosterOf = s => s === 'Home' ? home : away;
+    const oppOf = s => s === 'Home' ? 'Away' : 'Home';
+    const getServer = s => rosterOf(s).find(p => p.zone === 1) || rosterOf(s)[0];
+    const getSetter = s => rosterOf(s).find(p => p.role === 'S') || rosterOf(s)[0];
+    const isFrontRow = z => z === 2 || z === 3 || z === 4;
+
+    function evaluateLibero(side) {
+      const isServing = state.servingTeam === side;
+      let activeLibero = false;
+      for (const p of rosterOf(side)) {
+        const isMiddle = p.baseRole.startsWith('MB');
+        const eligibleBack = !isFrontRow(p.zone) && !(isServing && p.zone === 1);
+        if (isMiddle && eligibleBack && !activeLibero) {
+          p.isLibero = true; p.role = 'L'; p.speed = 6.35; activeLibero = true;
+        } else {
+          p.isLibero = false; p.role = p.baseRole; p.speed = p.baseRole === 'S' ? 6.0 : 5.7;
+        }
+      }
+    }
+
+    function placeFormations() {
+      evaluateLibero('Home'); evaluateLibero('Away');
+      for (const p of [...home, ...away]) {
+        const b = zoneBase(p.zone, p.side, state.servingTeam === p.side && p.zone === 1);
+        p.x = b.x; p.z = b.z; p.y = 0; p.vy = 0; p.cd = 0; p.diveT = 0;
+      }
+      const srv = getServer(state.servingTeam);
+      ball.inPlay = false;
+      ball.x = srv.x; ball.y = 1.45; ball.z = srv.z + (state.servingTeam === 'Home' ? 0.35 : -0.35);
+      ball.vx = ball.vy = ball.vz = ball.sx = ball.sy = ball.sz = 0;
+    }
+
+    function showCallout(msg, dur = 1.1) {
+      calloutEl.textContent = msg;
+      calloutEl.style.opacity = '1';
+      calloutTimer = dur;
+    }
+    function updateHUD() {
+      homeScoreEl.textContent = String(state.homePts).padStart(2, '0');
+      awayScoreEl.textContent = String(state.awayPts).padStart(2, '0');
+      setsTextEl.textContent = `SETS ${state.homeSets} - ${state.awaySets}`;
+      serveTouchEl.textContent = `SERVE: ${state.servingTeam.toUpperCase()} • T${state.touchCount}/3`;
+      if (state.phase === 'PreServe' && state.servingTeam === 'Home') hitBtn.textContent = 'SERVE';
+      else if (state.lastTouchTeam !== 'Home' || state.touchCount === 0) hitBtn.textContent = 'BUMP';
+      else if (state.touchCount === 1) hitBtn.textContent = 'SET';
+      else hitBtn.textContent = 'SPIKE';
+    }
+
+    function integrate(vx, vy, vz, sx, sy, sz, dt) {
+      return [
+        vx + (-vx * AIR_DRAG + (sy * vz - sz * vy) * MAGNUS) * dt,
+        vy + (GRAVITY - vy * AIR_DRAG + (sz * vx - sx * vz) * MAGNUS) * dt,
+        vz + (-vz * AIR_DRAG + (sx * vy - sy * vx) * MAGNUS) * dt
+      ];
+    }
+    function predictLanding() {
+      let px = ball.x, py = ball.y, pz = ball.z, vx = ball.vx, vy = ball.vy, vz = ball.vz;
+      const dt = 1 / 60;
+      for (let i = 0; i < 240; i++) {
+        [vx, vy, vz] = integrate(vx, vy, vz, ball.sx, ball.sy, ball.sz, dt);
+        px += vx * dt; py += vy * dt; pz += vz * dt;
+        if (py <= BALL_R) break;
+      }
+      ball.predX = px; ball.predZ = pz;
+    }
+    function solveArc(sx, sy, sz, tx, ty, tz, ft) {
+      const t = Math.max(0.18, ft), dc = 1 + AIR_DRAG * t * 0.5;
+      return {
+        vx: ((tx - sx) / t) * dc,
+        vy: (((ty - sy) - 0.5 * GRAVITY * t * t) / t) * (1 + AIR_DRAG * t * 0.25),
+        vz: ((tz - sz) / t) * dc
+      };
+    }
+    function launchBall(x, y, z, vel, spinX = 0) {
+      ball.x = x; ball.y = y; ball.z = z;
+      ball.vx = vel.vx; ball.vy = vel.vy; ball.vz = vel.vz;
+      ball.sx = spinX; ball.sy = 0; ball.sz = 0; ball.inPlay = true;
+      predictLanding();
+    }
+
+    function awardPoint(winner, reason) {
+      if (state.phase === 'PointAwarded') return;
+      if (winner === 'Home') state.homePts++; else state.awayPts++;
+      const sideOut = winner !== state.servingTeam;
+      state.servingTeam = winner;
+      playSfx('whistle'); haptic(30);
+      if ((state.homePts >= TARGET_PTS && state.homePts - state.awayPts >= 2) ||
+          (state.awayPts >= TARGET_PTS && state.awayPts - state.homePts >= 2)) {
+        if (state.homePts > state.awayPts) state.homeSets++; else state.awaySets++;
+        state.homePts = 0; state.awayPts = 0;
+        showCallout(`${winner.toUpperCase()} WINS SET!`, 2.0);
+      } else {
+        showCallout(`${winner.toUpperCase()} (${reason})`, 1.4);
+      }
+      if (sideOut) rosterOf(winner).forEach(p => { p.zone = p.zone === 1 ? 6 : p.zone - 1; });
+      state.phase = 'PointAwarded'; state.phaseTimer = 1.5; ball.inPlay = false;
+      updateHUD();
+    }
+
+    function registerContact(player, type, tx, ty, tz, ft, spinX = 0) {
+      if (type === 'Serve') {
+        state.isServeFlight = true; state.lastTouchTeam = player.side; state.lastTouchId = player.id;
+        state.touchCount = 0; state.phase = 'RallyInPlay';
+        launchBall(player.x, 2.2, player.z, solveArc(player.x, 2.2, player.z, tx, ty, tz, ft), spinX);
+        player.cd = 0.3; playSfx('spike'); haptic(22); showCallout('SERVE!', 0.55); updateHUD(); return;
+      }
+      if (type === 'Block') {
+        state.isServeFlight = false; state.lastTouchTeam = player.side; state.lastTouchId = player.id; state.touchCount = 0;
+        const by = Math.max(NET_TOP + 0.05, ball.y);
+        launchBall(ball.x, by, ball.z, solveArc(ball.x, by, ball.z, tx, ty, tz, ft), spinX);
+        player.cd = 0.45; shake = 0.22; playSfx('block'); haptic(36);
+        showCallout('BLOCK!', 0.8); puffs.push({ x: ball.x, y: by, z: ball.z, r: 0.25, life: 0.35, color: '#38bdf8' });
+        updateHUD(); return;
+      }
+      const sameTeam = player.side === state.lastTouchTeam;
+      if (sameTeam && !state.isServeFlight) {
+        if (player.id === state.lastTouchId) { awardPoint(oppOf(player.side), 'DOUBLE'); return; }
+        state.touchCount++;
+        if (state.touchCount > 3) { awardPoint(oppOf(player.side), '4 TOUCHES'); return; }
+      } else {
+        state.isServeFlight = false; state.lastTouchTeam = player.side; state.touchCount = 1;
+      }
+      state.lastTouchId = player.id;
+      launchBall(ball.x, ball.y, ball.z, solveArc(ball.x, ball.y, ball.z, tx, ty, tz, ft), spinX);
+      player.cd = 0.28;
+      if (type === 'PerfectSpike') {
+        shake = 0.4; playSfx('spike'); haptic(48); showCallout('PERFECT SPIKE!', 0.85);
+        puffs.push({ x: ball.x, y: ball.y, z: ball.z, r: 0.3, life: 0.4, color: '#facc15' });
+      } else if (type === 'Spike') {
+        shake = 0.25; playSfx('spike'); haptic(28); showCallout('SPIKE!', 0.6);
+      } else if (type === 'Dive') {
+        playSfx('soft'); haptic(18); showCallout('DIVE SAVE!', 0.65);
+      } else {
+        playSfx('soft'); haptic(10);
+      }
+      updateHUD();
+    }
+
+    function moveTowards(p, tx, tz, speedMult, dt) {
+      const dx = tx - p.x, dz = tz - p.z, dist = Math.hypot(dx, dz);
+      if (dist > 0.08) {
+        const step = Math.min(dist, p.speed * speedMult * dt);
+        p.x += (dx / dist) * step; p.z += (dz / dist) * step;
+      }
+      p.x = Math.max(-HALF_W - 1.1, Math.min(HALF_W + 1.1, p.x));
+      p.z = p.side === 'Home' ? Math.max(-HALF_L - 1.8, Math.min(-0.35, p.z)) : Math.max(0.35, Math.min(HALF_L + 1.8, p.z));
+    }
+    function jumpPlayer(p, scale = 1) {
+      if (p.y > 0.01) return;
+      p.vy = Math.sqrt(2 * Math.abs(GRAVITY) * p.jumpH * scale);
+    }
+    function canReach(p, bonus = 0.45) {
+      return p.cd <= 0 && Math.hypot(ball.x - p.x, ball.y - (p.y + 1.55), ball.z - p.z) <= 1.45 + bonus;
+    }
+    function closestTo(side, x, z, ex = -1) {
+      let best = null, bd = Infinity;
+      for (const p of rosterOf(side)) {
+        if (p.id === ex) continue;
+        const d = (p.x - x) ** 2 + (p.z - z) ** 2;
+        if (d < bd) { bd = d; best = p; }
+      }
+      return best;
+    }
+    function getMoveVec() {
+      let ix = (keys.right ? 1 : 0) - (keys.left ? 1 : 0) + joy.x;
+      let iz = (keys.up ? 1 : 0) - (keys.down ? 1 : 0) - joy.y;
+      const m = Math.hypot(ix, iz);
+      if (m > 1) { ix /= m; iz /= m; }
+      return { ix, iz, m };
+    }
+
+    function doAITouch(p) {
+      const diff = Number(diffSelect.value);
+      const inacc = [1.3, 0.7, 0.35, 0.1][diff];
+      const oppZ = p.side === 'Home' ? 1 : -1;
+      const touch = state.lastTouchTeam === p.side ? state.touchCount : 0;
+      if (touch === 0) {
+        const s = getSetter(p.side);
+        registerContact(p, 'Bump', Math.max(-2, Math.min(2, s.x)), 3.1, -oppZ * 1.1, 1.02);
+      } else if (touch === 1) {
+        registerContact(p, 'Set', (Math.random() - 0.5) * 6.2, 3.25, -oppZ * 0.9, 0.94);
+      } else {
+        jumpPlayer(p, 0.9);
+        const tx = (Math.random() - 0.5) * 7.2 + (Math.random() - 0.5) * inacc;
+        registerContact(p, 'Spike', Math.max(-4.3, Math.min(4.3, tx)), 0.15, oppZ * (3.4 + Math.random() * 4.6), 0.92 - diff * 0.12, oppZ * 18);
+      }
+    }
+
+    function humanAction() {
+      ensureAudio();
+      if (watchAI) return;
+      const active = home.find(p => p.id === state.activePlayerId);
+      if (!active) return;
+      const mv = getMoveVec();
+      if (state.phase === 'PreServe' && state.servingTeam === 'Home') {
+        registerContact(active, 'Serve', mv.ix * 3.2, 0.2, 6.2 + Math.max(0, mv.iz) * 1.6, 0.95, 13);
+        return;
+      }
+      if (state.phase !== 'RallyInPlay') return;
+      const touch = state.lastTouchTeam === 'Home' ? state.touchCount : 0;
+      const dist = Math.hypot(ball.x - active.x, ball.z - active.z);
+      if (touch === 0 && !canReach(active, 0.72) && dist > 1.2 && dist <= 3.1 && active.y <= 0.05 && active.diveT <= 0) {
+        const len = Math.max(0.01, dist);
+        active.diveDx = (ball.x - active.x) / len; active.diveDz = (ball.z - active.z) / len; active.diveT = 0.26;
+        puffs.push({ x: active.x, y: 0.05, z: active.z, r: 0.35, life: 0.35, color: '#e2e8f0' });
+        if (ball.y <= 1.75) {
+          const s = getSetter('Home');
+          registerContact(active, 'Dive', Math.max(-2, Math.min(2, s.x)), 3.35, -1.1, 1.12);
+        }
+        return;
+      }
+      if (!canReach(active, 0.72)) return;
+      if (touch === 0) {
+        const s = getSetter('Home');
+        registerContact(active, 'Bump', Math.max(-2, Math.min(2, s.x)), 3.2, -1.1, 1.0);
+      } else if (touch === 1) {
+        registerContact(active, 'Set', mv.ix * 3.1, 3.3, -0.9, 0.92);
+      } else {
+        jumpPlayer(active, 1.0);
+        const sweet = Math.sin(spikeMeterPhase) > 0.65;
+        registerContact(active, sweet ? 'PerfectSpike' : 'Spike', mv.ix * 3.6, 0.15, sweet ? 6.9 : 6.1, sweet ? 0.44 : 0.58, sweet ? 30 : 22);
+      }
+    }
+
+    function updateTeamAI(side, dt, isHumanTeam) {
+      const diff = Number(diffSelect.value);
+      const speedMult = isHumanTeam ? 0.92 : [0.72, 0.88, 1.0, 1.12][diff];
+      const onOurSide = (side === 'Home' && ball.predZ < 0.25) || (side === 'Away' && ball.predZ > -0.25);
+
+      if (state.phase === 'PreServe' && state.servingTeam === side && (!isHumanTeam || watchAI)) {
+        if (state.aiServeTimer < 0) state.aiServeTimer = 0.85;
+        state.aiServeTimer -= dt;
+        if (state.aiServeTimer <= 0) {
+          state.aiServeTimer = -1;
+          const srv = getServer(side), oppZ = side === 'Home' ? 1 : -1;
+          registerContact(srv, 'Serve', (Math.random() - 0.5) * 6.0, 0.2, oppZ * (4.3 + Math.random() * 3.2), 1.12 - diff * 0.08, oppZ * 12);
+        }
+        return;
+      }
+      if (state.phase !== 'RallyInPlay') return;
+
+      const ourPoss = state.lastTouchTeam === side;
+      const touch = ourPoss ? state.touchCount : 0;
+      const oppAttacking = !ourPoss && state.touchCount >= 2;
+      let responder = null;
+      if (onOurSide) {
+        responder = touch === 1 && getSetter(side).id !== state.lastTouchId
+          ? getSetter(side) : closestTo(side, ball.predX, ball.predZ, ourPoss ? state.lastTouchId : -1);
+      }
+      if (side === 'Home' && responder) state.activePlayerId = responder.id;
+
+      const blockZ = side === 'Home' ? -0.62 : 0.62;
+      const frontRow = rosterOf(side).filter(p => isFrontRow(p.zone));
+      const sortedBlockers = [...frontRow].sort((a, b) => Math.abs(a.x - ball.x) - Math.abs(b.x - ball.x));
+      const activeBlockIds = new Set(oppAttacking ? sortedBlockers.slice(0, 2).map(p => p.id) : []);
+
+      for (const p of rosterOf(side)) {
+        if (side === 'Home' && !watchAI && p.id === state.activePlayerId) {
+          const mv = getMoveVec();
+          if (mv.m > 0.06) moveTowards(p, p.x + mv.ix * 2.2, p.z + mv.iz * 2.2, 1.1, dt);
+          else if (autoAssist && onOurSide) moveTowards(p, ball.predX, ball.predZ, 0.94, dt);
+          continue;
+        }
+        if (activeBlockIds.has(p.id) && Math.abs(ball.z) < 2.2) {
+          const offset = sortedBlockers[0].id === p.id ? -0.45 : 0.45;
+          moveTowards(p, Math.max(-3.6, Math.min(3.6, ball.x + offset)), blockZ, speedMult * 1.04, dt);
+          if (ball.y > 1.8 && Math.abs(ball.z) < 1.15 && Math.abs(p.x - ball.x) < 1.15) {
+            jumpPlayer(p, 1.05);
+            if (p.cd <= 0 && Math.abs(ball.z) < 0.72 && ball.y >= NET_TOP - 0.12 && ball.y <= NET_TOP + 0.85 && p.y > 0.35) {
+              const oppZ = side === 'Home' ? 1 : -1;
+              registerContact(p, 'Block', ball.x * 0.65, 0.15, oppZ * 3.8, 0.56, oppZ * 14);
+            }
+          }
+          continue;
+        }
+        if (responder && p.id === responder.id) {
+          moveTowards(p, ball.predX, ball.predZ, speedMult, dt);
+          if (canReach(p, 0.35)) doAITouch(p);
+        } else {
+          const b = zoneBase(p.zone, side, false);
+          moveTowards(p, b.x, b.z, 0.72, dt);
+        }
+      }
+    }
+
+    function step(dt) {
+      if (calloutTimer > 0) { calloutTimer -= dt; if (calloutTimer <= 0) calloutEl.style.opacity = '0'; }
+      if (shake > 0) shake = Math.max(0, shake - dt * 1.4);
+      if (state.phase === 'PointAwarded') {
+        state.phaseTimer -= dt;
+        if (state.phaseTimer <= 0) {
+          state.touchCount = 0; state.lastTouchId = -1; state.isServeFlight = false;
+          state.phase = 'PreServe'; placeFormations(); updateHUD();
+        }
+      }
+      if (ball.inPlay) {
+        const sub = 2, h = dt / sub;
+        for (let i = 0; i < sub; i++) {
+          const prevY = ball.y, prevZ = ball.z;
+          [ball.vx, ball.vy, ball.vz] = integrate(ball.vx, ball.vy, ball.vz, ball.sx, ball.sy, ball.sz, h);
+          ball.x += ball.vx * h; ball.y += ball.vy * h; ball.z += ball.vz * h;
+          if (((prevZ < 0 && ball.z >= 0) || (prevZ > 0 && ball.z <= 0)) && Math.abs(ball.x) <= HALF_W + 0.25) {
+            const t = Math.abs(prevZ) / Math.max(0.0001, Math.abs(ball.z - prevZ));
+            const crossY = prevY + (ball.y - prevY) * t;
+            if (crossY >= NET_BOT && crossY <= NET_TOP + BALL_R * 0.4) {
+              ball.inPlay = false; awardPoint(oppOf(state.lastTouchTeam), 'NET'); break;
+            }
+          }
+          if (ball.y <= BALL_R) {
+            ball.y = BALL_R; ball.inPlay = false;
+            const isIn = Math.abs(ball.x) <= HALF_W + 0.06 && Math.abs(ball.z) <= HALF_L + 0.06;
+            awardPoint(isIn ? oppOf(ball.z < 0 ? 'Home' : 'Away') : oppOf(state.lastTouchTeam), isIn ? 'IN' : 'OUT');
+            break;
+          }
+        }
+      }
+      if (state.phase === 'RallyInPlay' && state.lastTouchTeam === 'Home' && state.touchCount === 2) spikeMeterPhase += dt * 5.2;
+      for (const p of [...home, ...away]) {
+        if (p.cd > 0) p.cd -= dt;
+        if (p.diveT > 0) {
+          p.diveT -= dt;
+          p.x = Math.max(-HALF_W - 1.1, Math.min(HALF_W + 1.1, p.x + p.diveDx * 8.2 * dt));
+          p.z = p.side === 'Home' ? Math.max(-HALF_L - 1.8, Math.min(-0.35, p.z + p.diveDz * 8.2 * dt)) : Math.max(0.35, Math.min(HALF_L + 1.8, p.z + p.diveDz * 8.2 * dt));
+        }
+        if (p.y > 0 || p.vy > 0) { p.vy += GRAVITY * dt; p.y += p.vy * dt; if (p.y < 0) { p.y = 0; p.vy = 0; } }
+      }
+      for (let i = puffs.length - 1; i >= 0; i--) {
+        puffs[i].life -= dt; puffs[i].r += dt * 2.1; if (puffs[i].life <= 0) puffs.splice(i, 1);
+      }
+      if (state.phase === 'PreServe' && state.servingTeam === 'Home') state.activePlayerId = getServer('Home').id;
+      updateTeamAI('Home', dt, true); updateTeamAI('Away', dt, false);
+    }
+
+    function project(wx, wy, wz, w, h) {
+      const camX = ball.x * 0.22 + (shake > 0 ? (Math.random() - 0.5) * shake : 0);
+      const camY = 6.2 + (shake > 0 ? (Math.random() - 0.5) * shake : 0);
+      const camZ = -15.4;
+      const dx = wx - camX, dy = wy - camY, dz = wz - camZ;
+      const cosP = Math.cos(0.34), sinP = Math.sin(0.34);
+      const ry = dy * cosP + dz * sinP, rz = -dy * sinP + dz * cosP;
+      if (rz <= 0.4) return null;
+      const fov = Math.min(w, h) * 1.15;
+      return { x: w * 0.5 + (dx / rz) * fov, y: h * 0.56 - (ry / rz) * fov, s: fov / rz };
+    }
+    function poly(pts, fill, stroke = null, lw = 1) {
+      const pr = pts.map(p => project(p[0], p[1], p[2], canvas.width, canvas.height));
+      if (pr.some(p => !p)) return;
+      ctx.beginPath(); ctx.moveTo(pr[0].x, pr[0].y);
+      for (let i = 1; i < pr.length; i++) ctx.lineTo(pr[i].x, pr[i].y);
+      ctx.closePath();
+      if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
+    }
+    function line3(a, b, stroke, lw = 1.5) {
+      const p1 = project(a[0], a[1], a[2], canvas.width, canvas.height);
+      const p2 = project(b[0], b[1], b[2], canvas.width, canvas.height);
+      if (!p1 || !p2) return;
+      ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y);
+      ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke();
+    }
+
+    function draw() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const tw = Math.max(320, Math.round(window.innerWidth * dpr));
+      const th = Math.max(180, Math.round(window.innerHeight * dpr));
+      if (canvas.width !== tw || canvas.height !== th) { canvas.width = tw; canvas.height = th; }
+      const w = canvas.width, h = canvas.height;
+
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, '#0f172a'); grad.addColorStop(0.52, '#1e293b'); grad.addColorStop(1, '#10243d');
+      ctx.fillStyle = grad; ctx.fillRect(0, 0, w, h);
+
+      poly([[-8.5, -0.02, -13], [8.5, -0.02, -13], [8.5, -0.02, 13], [-8.5, -0.02, 13]], '#265c96');
+      poly([[-HALF_W, 0, -HALF_L], [HALF_W, 0, -HALF_L], [HALF_W, 0, HALF_L], [-HALF_W, 0, HALF_L]], '#de944e', '#ffffff', 2 * dpr);
+      line3([-HALF_W, 0.01, -ATTACK_Z], [HALF_W, 0.01, -ATTACK_Z], 'rgba(255,255,255,0.9)', 1.8 * dpr);
+      line3([-HALF_W, 0.01, ATTACK_Z], [HALF_W, 0.01, ATTACK_Z], 'rgba(255,255,255,0.9)', 1.8 * dpr);
+      line3([-HALF_W, 0.01, 0], [HALF_W, 0.01, 0], 'rgba(255,255,255,0.95)', 2 * dpr);
+
+      if (ball.inPlay) {
+        const lp = project(ball.predX, 0.02, ball.predZ, w, h);
+        if (lp) {
+          ctx.beginPath(); ctx.ellipse(lp.x, lp.y, 0.55 * lp.s, 0.28 * lp.s, 0, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(250,204,21,0.35)'; ctx.fill();
+          ctx.strokeStyle = '#fde047'; ctx.lineWidth = 2 * dpr; ctx.stroke();
+        }
+      }
+
+      const drawPlayer = (p) => {
+        const base = project(p.x, 0, p.z, w, h);
+        const feet = project(p.x, p.y, p.z, w, h);
+        const head = project(p.x, p.y + 1.85, p.z, w, h);
+        if (!base || !feet || !head) return;
+        ctx.beginPath(); ctx.ellipse(base.x, base.y, 0.42 * base.s, 0.2 * base.s, 0, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.fill();
+        if (p.side === 'Home' && !watchAI && p.id === state.activePlayerId) {
+          ctx.beginPath(); ctx.ellipse(base.x, base.y, 0.62 * base.s, 0.3 * base.s, 0, 0, Math.PI * 2);
+          ctx.strokeStyle = '#4ade80'; ctx.lineWidth = 3 * dpr; ctx.stroke();
+        }
+        const bw = Math.max(6, 0.48 * feet.s), bh = Math.max(12, feet.y - head.y);
+        const fill = p.isLibero ? (p.side === 'Home' ? '#eab308' : '#14b8a6') : (p.side === 'Home' ? '#2473f2' : '#eb4038');
+        ctx.save();
+        if (p.diveT > 0) { ctx.translate(feet.x, feet.y); ctx.rotate(p.diveDx >= 0 ? 0.55 : -0.55); ctx.translate(-feet.x, -feet.y); }
+        ctx.fillStyle = fill;
+        ctx.beginPath(); ctx.roundRect(feet.x - bw * 0.5, head.y + bh * 0.22, bw, bh * 0.78, bw * 0.35); ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.45)'; ctx.lineWidth = 1.2 * dpr; ctx.stroke();
+        ctx.beginPath(); ctx.arc(head.x, head.y + bh * 0.14, Math.max(3, bw * 0.36), 0, Math.PI * 2);
+        ctx.fillStyle = '#f8d5b8'; ctx.fill();
+        ctx.fillStyle = p.isLibero && p.side === 'Home' ? '#0f172a' : '#fff';
+        ctx.font = `bold ${Math.max(10, Math.round(bw * 0.42))}px sans-serif`; ctx.textAlign = 'center';
+        ctx.fillText(p.role, feet.x, head.y + bh * 0.66);
+        ctx.restore();
+        if (p.side === 'Home' && !watchAI && p.id === state.activePlayerId && state.phase === 'RallyInPlay' && state.lastTouchTeam === 'Home' && state.touchCount === 2) {
+          const mx = head.x, my = head.y - 14 * dpr, mr = Math.max(18 * dpr, bw * 0.9);
+          ctx.beginPath(); ctx.arc(mx, my, mr, Math.PI, Math.PI * 2); ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 5 * dpr; ctx.stroke();
+          ctx.beginPath(); ctx.arc(mx, my, mr, Math.PI * 1.72, Math.PI * 1.96); ctx.strokeStyle = '#facc15'; ctx.lineWidth = 6 * dpr; ctx.stroke();
+          const pct = (Math.sin(spikeMeterPhase) + 1) * 0.5, ang = Math.PI + pct * Math.PI;
+          ctx.beginPath(); ctx.arc(mx + Math.cos(ang) * mr, my + Math.sin(ang) * mr, 5 * dpr, 0, Math.PI * 2);
+          ctx.fillStyle = pct > 0.82 ? '#fde047' : '#fff'; ctx.fill();
+        }
+      };
+
+      const drawBall = () => {
+        const sh = project(ball.x, 0.01, ball.z, w, h);
+        if (sh) {
+          const sc = Math.max(0.35, 1 - ball.y * 0.14);
+          ctx.beginPath(); ctx.ellipse(sh.x, sh.y, 0.28 * sh.s * sc, 0.14 * sh.s * sc, 0, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fill();
+        }
+        const bp = project(ball.x, ball.y, ball.z, w, h);
+        if (!bp) return;
+        const r = Math.max(5 * dpr, BALL_R * 2.2 * bp.s);
+        ctx.beginPath(); ctx.arc(bp.x, bp.y, r, 0, Math.PI * 2);
+        ctx.fillStyle = '#fff7d6'; ctx.fill();
+        ctx.strokeStyle = '#1d4ed8'; ctx.lineWidth = Math.max(1.5, r * 0.18); ctx.stroke();
+      };
+
+      [...away].sort((a, b) => b.z - a.z).forEach(drawPlayer);
+      if (ball.z > 0) drawBall();
+      poly([[-HALF_W - 0.25, NET_BOT, 0], [HALF_W + 0.25, NET_BOT, 0], [HALF_W + 0.25, NET_TOP, 0], [-HALF_W - 0.25, NET_TOP, 0]], 'rgba(255,255,255,0.18)', 'rgba(255,255,255,0.7)', 1.5 * dpr);
+      for (let x = -4.5; x <= 4.5; x += 0.9) line3([x, NET_BOT, 0], [x, NET_TOP, 0], 'rgba(255,255,255,0.28)', 1 * dpr);
+      line3([-HALF_W - 0.25, NET_TOP, 0], [HALF_W + 0.25, NET_TOP, 0], '#fff', 3.5 * dpr);
+      line3([-HALF_W - 0.55, 0, 0], [-HALF_W - 0.55, NET_TOP + 0.25, 0], '#94a3b8', 4 * dpr);
+      line3([HALF_W + 0.55, 0, 0], [HALF_W + 0.55, NET_TOP + 0.25, 0], '#94a3b8', 4 * dpr);
+      line3([-HALF_W, NET_TOP, 0], [-HALF_W, NET_TOP + 0.8, 0], '#ef4444', 2.5 * dpr);
+      line3([HALF_W, NET_TOP, 0], [HALF_W, NET_TOP + 0.8, 0], '#ef4444', 2.5 * dpr);
+      [...home].sort((a, b) => b.z - a.z).forEach(drawPlayer);
+      if (ball.z <= 0) drawBall();
+      for (const pf of puffs) {
+        const pp = project(pf.x, pf.y, pf.z, w, h);
+        if (!pp) continue;
+        ctx.save(); ctx.globalAlpha = Math.max(0, pf.life * 2.5);
+        ctx.beginPath(); ctx.arc(pp.x, pp.y, pf.r * pp.s * 0.45, 0, Math.PI * 2);
+        ctx.strokeStyle = pf.color; ctx.lineWidth = 3 * dpr; ctx.stroke(); ctx.restore();
+      }
+    }
+
+    // Virtual Thumbstick pointer handling
+    const MAX_R = 44;
+    joyZone.addEventListener('pointerdown', e => {
+      ensureAudio();
+      joy.active = true; joy.id = e.pointerId;
+      const r = joyBase.getBoundingClientRect();
+      joy.cx = r.left + r.width * 0.5; joy.cy = r.top + r.height * 0.5;
+      updateJoy(e.clientX, e.clientY);
+    });
+    window.addEventListener('pointermove', e => {
+      if (joy.active && e.pointerId === joy.id) updateJoy(e.clientX, e.clientY);
+    });
+    function endJoy(e) {
+      if (!joy.active || (e.pointerId !== undefined && e.pointerId !== joy.id)) return;
+      joy.active = false; joy.id = null; joy.x = 0; joy.y = 0;
+      joyKnob.style.transform = 'translate(0px, 0px)';
+    }
+    window.addEventListener('pointerup', endJoy);
+    window.addEventListener('pointercancel', endJoy);
+    function updateJoy(cx, cy) {
+      let dx = cx - joy.cx, dy = cy - joy.cy;
+      const d = Math.hypot(dx, dy);
+      if (d > MAX_R) { dx = (dx / d) * MAX_R; dy = (dy / d) * MAX_R; }
+      joy.x = dx / MAX_R; joy.y = dy / MAX_R;
+      joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+    }
+
+    // Action buttons + keyboard fallback
+    hitBtn.addEventListener('pointerdown', e => { e.preventDefault(); humanAction(); });
+    jumpBtn.addEventListener('pointerdown', e => {
+      e.preventDefault(); ensureAudio();
+      const a = home.find(p => p.id === state.activePlayerId);
+      if (a) { jumpPlayer(a, 1.0); haptic(12); }
+    });
+    window.addEventListener('keydown', e => {
+      if (['ArrowLeft', 'KeyA'].includes(e.code)) keys.left = true;
+      if (['ArrowRight', 'KeyD'].includes(e.code)) keys.right = true;
+      if (['ArrowUp', 'KeyW'].includes(e.code)) keys.up = true;
+      if (['ArrowDown', 'KeyS'].includes(e.code)) keys.down = true;
+      if (e.code === 'Space') { e.preventDefault(); humanAction(); }
+      if (e.code === 'ShiftLeft') { const a = home.find(p => p.id === state.activePlayerId); if (a) jumpPlayer(a, 1.0); }
+    });
+    window.addEventListener('keyup', e => {
+      if (['ArrowLeft', 'KeyA'].includes(e.code)) keys.left = false;
+      if (['ArrowRight', 'KeyD'].includes(e.code)) keys.right = false;
+      if (['ArrowUp', 'KeyW'].includes(e.code)) keys.up = false;
+      if (['ArrowDown', 'KeyS'].includes(e.code)) keys.down = false;
+    });
+
+    demoBtn.addEventListener('click', () => {
+      watchAI = !watchAI; demoBtn.textContent = watchAI ? 'PLAY' : 'AIvAI';
+      showCallout(watchAI ? 'AI vs AI' : 'YOU CONTROL HOME', 1.0);
+    });
+    autoBtn.addEventListener('click', () => {
+      autoAssist = !autoAssist; autoBtn.textContent = autoAssist ? 'AUTO: ON' : 'AUTO: OFF';
+    });
+    sfxBtn.addEventListener('click', () => {
+      sfxEnabled = !sfxEnabled; sfxBtn.textContent = sfxEnabled ? 'SFX: ON' : 'SFX: OFF';
+    });
+    document.getElementById('resetBtn').addEventListener('click', () => {
+      state.homePts = 0; state.awayPts = 0; state.homeSets = 0; state.awaySets = 0;
+      state.servingTeam = 'Home'; state.touchCount = 0; state.lastTouchId = -1; state.isServeFlight = false;
+      state.phase = 'PreServe';
+      home.forEach((p, i) => p.zone = i + 1); away.forEach((p, i) => p.zone = i + 1);
+      placeFormations(); updateHUD(); showCallout('NEW MATCH!', 1.0);
+    });
+
+    placeFormations(); updateHUD();
+    let last = performance.now();
+    function loop(now) { step(Math.min(0.05, (now - last) / 1000)); last = now; draw(); requestAnimationFrame(loop); }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
