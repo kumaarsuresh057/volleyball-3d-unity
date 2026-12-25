@@ -74,27 +74,40 @@ namespace Volleyball3D.Backend
             #endif
         }
 
-        public async Task RecordMatchResultAsync(bool won, int mmrDelta)
+        /// <summary>
+        /// Updates only client-editable fields allowed by firestore.rules (displayName, equippedJersey, updatedAt).
+        /// Competitive stats (ratingMMR, wins, losses) are updated exclusively via the `reportMatchResult` Cloud Function.
+        /// </summary>
+        public async Task SaveCosmeticProfileAsync(string displayName, string equippedJersey)
         {
-            if (won) LocalProfile.Wins++;
-            else LocalProfile.Losses++;
-            LocalProfile.RatingMMR = Mathf.Max(0, LocalProfile.RatingMMR + mmrDelta);
+            LocalProfile.DisplayName = string.IsNullOrWhiteSpace(displayName) ? LocalProfile.DisplayName : displayName.Trim();
+            LocalProfile.EquippedJersey = string.IsNullOrWhiteSpace(equippedJersey) ? LocalProfile.EquippedJersey : equippedJersey.Trim();
 
             #if FIREBASE_ENABLED
             if (!IsReady || string.IsNullOrEmpty(LocalProfile.PlayerId)) return;
             var docRef = db.Collection("players").Document(LocalProfile.PlayerId);
-            await docRef.SetAsync(new Dictionary<string, object>
+            await docRef.UpdateAsync(new Dictionary<string, object>
             {
                 { "displayName", LocalProfile.DisplayName },
-                { "ratingMMR", LocalProfile.RatingMMR },
-                { "wins", LocalProfile.Wins },
-                { "losses", LocalProfile.Losses },
                 { "equippedJersey", LocalProfile.EquippedJersey },
                 { "updatedAt", FieldValue.ServerTimestamp }
-            }, SetOptions.MergeAll);
+            });
             #else
             await Task.CompletedTask;
             #endif
+        }
+
+        /// <summary>
+        /// Local-only convenience helper for offline AI matches.
+        /// For ranked online matches, call FirebaseMatchmakingClient.ReportResultAsync() so the
+        /// server-authoritative `reportMatchResult` Cloud Function computes and writes Elo MMR.
+        /// </summary>
+        public Task RecordOfflineMatchResultAsync(bool won, int mmrDelta)
+        {
+            if (won) LocalProfile.Wins++;
+            else LocalProfile.Losses++;
+            LocalProfile.RatingMMR = Mathf.Max(0, LocalProfile.RatingMMR + mmrDelta);
+            return Task.CompletedTask;
         }
 
         public async Task<List<PlayerProfileData>> FetchTopLeaderboardAsync(int limit = 20)
@@ -144,8 +157,17 @@ namespace Volleyball3D.Backend
             }
             else
             {
+                // Matches firestore.rules create invariant: exact 6 fields, MMR=1000, wins=0, losses=0
                 LocalProfile = new PlayerProfileData { PlayerId = uid };
-                await RecordMatchResultAsync(false, 0);
+                await docRef.SetAsync(new Dictionary<string, object>
+                {
+                    { "displayName", LocalProfile.DisplayName },
+                    { "ratingMMR", 1000 },
+                    { "wins", 0 },
+                    { "losses", 0 },
+                    { "equippedJersey", LocalProfile.EquippedJersey },
+                    { "updatedAt", FieldValue.ServerTimestamp }
+                });
             }
         }
         #endif

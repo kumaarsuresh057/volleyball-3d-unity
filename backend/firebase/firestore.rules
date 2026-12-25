@@ -1,0 +1,271 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — Volleyball 3D (6v6)
+// ===============================================================
+//
+// Collection: players
+// Document ID: {uid} (Firebase Auth UID)
+// Access: Public-to-authenticated leaderboard profiles (NO PII stored here:
+//   no email, phone, address, or private tokens).
+// Fields:
+//   - displayName: string (required, 1..24 chars) - player display name
+//   - ratingMMR: int (required, >= 0, init == 1000, server-managed on update)
+//   - wins: int (required, >= 0, init == 0, server-managed on update)
+//   - losses: int (required, >= 0, init == 0, server-managed on update)
+//   - equippedJersey: string (required, 1..40 chars) - equipped jersey item ID
+//   - updatedAt: timestamp (required, == request.time on client write)
+//
+// Collection: matchmaking_queue
+// Document ID: {uid} (Firebase Auth UID)
+// Access: Owner-only read/create/update/delete. Server (Cloud Functions Admin
+//   SDK) transitions status 'waiting' -> 'matched' and populates matchId,
+//   opponentUid, and optionally joinCode.
+// Fields:
+//   - uid: string (required, == doc ID == request.auth.uid, immutable)
+//   - displayName: string (required, 1..24 chars, immutable by client on update)
+//   - ratingMMR: int (required, >= 0, must match players/{uid}.ratingMMR on create, immutable)
+//   - mode: string (required, enum: '1v1_ai' | '2v2_ai' | '6v6')
+//   - status: string (required, enum: 'waiting' | 'matched', init == 'waiting', immutable by client)
+//   - joinCode: string (optional, 0..16 chars; forbidden on create; updatable only when status == 'matched')
+//   - matchId: string (optional, 0..64 chars; forbidden on create; server-managed)
+//   - opponentUid: string (optional, 0..128 chars; forbidden on create; server-managed)
+//   - isHost: bool (optional; forbidden on create; server-managed)
+//   - createdAt: timestamp (required, == request.time on create, immutable)
+//
+// Collection: matches
+// Document ID: {matchId}
+// Access: Read-only for authenticated participants listed in playerUids.
+//   Written exclusively by trusted Cloud Functions Admin SDK.
+// Fields:
+//   - playerUids: list of strings (required for participant read authorization)
+//   - (all other match result fields are written by Admin SDK)
+//
+// Note: Optional string fields on matchmaking_queue must be omitted or stored
+//   as strings (not null) by Cloud Functions so schema validation stays strict.
+// Note: If players need to change 'mode' while 'waiting', they should cancel
+//   (delete) and re-create their matchmaking_queue/{uid} document.
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request is from an authenticated user
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the path identified by userId
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Ensure uid field matches the authenticated user on create
+    function uidUnchanged() {
+      return 'uid' in request.resource.data &&
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    // Ensure uid field is never modified on update
+    function uidNotModified() {
+      return 'uid' in request.resource.data &&
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    // Ensure all required keys exist on the given map
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    // Ensure only allowed keys exist on the given map (blocks schema pollution)
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    // Ensure specified fields were not modified, added, or removed during update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate a required string and its length bounds (guards against 1MB DoS)
+    function isValidString(value, minLen, maxLen) {
+      return value is string &&
+        value.size() >= minLen &&
+        value.size() <= maxLen;
+    }
+
+    // Validate an optional string field (if present, must be a bounded string)
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+        isValidString(data[field], minLen, maxLen);
+    }
+
+    // Validate a non-negative integer (strict type check rejects floats/strings)
+    function isNonNegativeInt(value) {
+      return value is int && value >= 0;
+    }
+
+    // Validate supported matchmaking game modes
+    function isValidMatchMode(mode) {
+      return mode in ['1v1_ai', '2v2_ai', '6v6'];
+    }
+
+    // Verify claimed queue MMR matches the player's authoritative profile MMR
+    // to prevent MMR spoofing / smurfing.
+    function hasMatchingPlayerRating(uid, claimedMMR) {
+      let playerPath = /databases/$(database)/documents/players/$(uid);
+      return exists(playerPath) &&
+        get(playerPath).data.ratingMMR == claimedMMR;
+    }
+
+    // ===============================================================
+    // Domain Validators (called in both create and update rules)
+    // ===============================================================
+
+    function isValidPlayer(data) {
+      let allowedFields = [
+        'displayName',
+        'ratingMMR',
+        'wins',
+        'losses',
+        'equippedJersey',
+        'updatedAt'
+      ];
+      return hasRequiredFields(data, allowedFields) &&
+        hasOnlyAllowedFields(data, allowedFields) &&
+        isValidString(data.displayName, 1, 24) &&
+        isNonNegativeInt(data.ratingMMR) &&
+        isNonNegativeInt(data.wins) &&
+        isNonNegativeInt(data.losses) &&
+        isValidString(data.equippedJersey, 1, 40) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMatchmakingEntry(data, uid) {
+      let requiredFields = [
+        'uid',
+        'displayName',
+        'ratingMMR',
+        'mode',
+        'status',
+        'createdAt'
+      ];
+      let allowedFields = [
+        'uid',
+        'displayName',
+        'ratingMMR',
+        'mode',
+        'status',
+        'joinCode',
+        'matchId',
+        'opponentUid',
+        'isHost',
+        'createdAt'
+      ];
+      return hasRequiredFields(data, requiredFields) &&
+        hasOnlyAllowedFields(data, allowedFields) &&
+        data.uid is string &&
+        data.uid == uid &&
+        isValidString(data.displayName, 1, 24) &&
+        isNonNegativeInt(data.ratingMMR) &&
+        isValidMatchMode(data.mode) &&
+        data.status in ['waiting', 'matched'] &&
+        data.createdAt is timestamp &&
+        isValidOptionalString(data, 'joinCode', 0, 16) &&
+        isValidOptionalString(data, 'matchId', 0, 64) &&
+        isValidOptionalString(data, 'opponentUid', 0, 128) &&
+        (!('isHost' in data) || data.isHost is bool);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Player profiles — readable by signed-in users for the top-N leaderboard
+    // (must remain free of PII). Clients may initialize only default stats and
+    // may never alter MMR, wins, or losses directly.
+    match /players/{uid} {
+      allow read: if isAuthenticated();
+
+      allow create: if isOwner(uid) &&
+        isValidPlayer(request.resource.data) &&
+        // Anti-cheat: force server-expected initial competitive stats
+        request.resource.data.ratingMMR == 1000 &&
+        request.resource.data.wins == 0 &&
+        request.resource.data.losses == 0 &&
+        request.resource.data.updatedAt == request.time;
+
+      allow update: if isOwner(uid) &&
+        isValidPlayer(request.resource.data) &&
+        // Anti-cheat: competitive stats are Admin SDK-only; clients may only
+        // change displayName, equippedJersey, and server-stamped updatedAt
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['displayName', 'equippedJersey', 'updatedAt']) &&
+        areImmutableFieldsUnchanged(['ratingMMR', 'wins', 'losses']) &&
+        request.resource.data.updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    // Matchmaking queue — owner-scoped entries matched by Cloud Functions.
+    match /matchmaking_queue/{uid} {
+      allow read: if isOwner(uid);
+
+      allow create: if isOwner(uid) &&
+        isValidMatchmakingEntry(request.resource.data, uid) &&
+        // Disallow pre-populated server-managed fields on create
+        hasOnlyAllowedFields(request.resource.data, [
+          'uid',
+          'displayName',
+          'ratingMMR',
+          'mode',
+          'status',
+          'createdAt'
+        ]) &&
+        uidUnchanged() &&
+        request.resource.data.status == 'waiting' &&
+        request.resource.data.createdAt == request.time &&
+        // Anti-cheat: prevent MMR spoofing/smurfing by binding to players/{uid}
+        hasMatchingPlayerRating(uid, request.resource.data.ratingMMR);
+
+      allow update: if isOwner(uid) &&
+        isValidMatchmakingEntry(request.resource.data, uid) &&
+        uidNotModified() &&
+        // Clients may only refresh mode or Relay joinCode after a Cloud Function
+        // has transitioned status to 'matched'
+        resource.data.status == 'matched' &&
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['mode', 'joinCode']) &&
+        areImmutableFieldsUnchanged([
+          'uid',
+          'displayName',
+          'ratingMMR',
+          'status',
+          'matchId',
+          'opponentUid',
+          'isHost',
+          'createdAt'
+        ]);
+
+      allow delete: if isOwner(uid);
+    }
+
+    // Matches — read-only for signed-in participants; written solely by Admin SDK.
+    match /matches/{matchId} {
+      allow read: if isAuthenticated() &&
+        resource.data.playerUids is list &&
+        request.auth.uid in resource.data.playerUids;
+
+      allow create, update, delete: if false;
+    }
+
+    // Default deny catch-all for all other collections and subcollections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
