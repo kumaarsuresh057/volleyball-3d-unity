@@ -2,6 +2,15 @@ name: Unity Android Build (GameCI)
 
 on:
   workflow_dispatch:
+    inputs:
+      build_format:
+        description: "Android build format"
+        required: false
+        default: "apk"
+        type: choice
+        options:
+          - apk
+          - aab
   push:
     branches: [main]
     paths:
@@ -11,18 +20,52 @@ on:
       - ".github/workflows/unity-android-build.yml"
 
 jobs:
-  build-android-apk:
+  build-android:
     runs-on: ubuntu-latest
-    # Requires adding UNITY_LICENSE (free Unity Personal license .ulf contents)
-    # in GitHub Repo Settings -> Secrets and variables -> Actions.
-    if: ${{ secrets.UNITY_LICENSE != '' }}
+    timeout-minutes: 45
     steps:
+      - name: Check Unity license secret
+        id: check_secret
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+        run: |
+          if [ -z "$UNITY_LICENSE" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::UNITY_LICENSE secret is not set yet. Add it under Repo Settings -> Secrets and variables -> Actions to enable real Unity Android builds."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Checkout repository
+        if: steps.check_secret.outputs.configured == 'true'
         uses: actions/checkout@v4
         with:
           lfs: true
 
-      - name: Build Unity 6 LTS Android APK
+      - name: Cache Unity Library
+        if: steps.check_secret.outputs.configured == 'true'
+        uses: actions/cache@v4
+        with:
+          path: Library
+          key: Library-Android-6000.0.64f1-${{ hashFiles('Assets/**', 'Packages/**', 'ProjectSettings/**') }}
+          restore-keys: |
+            Library-Android-6000.0.64f1-
+            Library-
+
+      - name: Select Unity build method
+        id: pick_method
+        if: steps.check_secret.outputs.configured == 'true'
+        run: |
+          if [ "${{ inputs.build_format }}" = "aab" ]; then
+            echo "method=Volleyball3D.Editor.AndroidBuildScript.BuildAAB" >> "$GITHUB_OUTPUT"
+            echo "ext=aab" >> "$GITHUB_OUTPUT"
+          else
+            echo "method=Volleyball3D.Editor.AndroidBuildScript.BuildAPK" >> "$GITHUB_OUTPUT"
+            echo "ext=apk" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Unity 6 LTS Android package
+        if: steps.check_secret.outputs.configured == 'true'
         uses: game-ci/unity-builder@v4
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
@@ -31,11 +74,13 @@ jobs:
         with:
           unityVersion: 6000.0.64f1
           targetPlatform: Android
-          buildMethod: Volleyball3D.Editor.AndroidBuildScript.BuildAPK
+          buildMethod: ${{ steps.pick_method.outputs.method }}
           buildsPath: Builds/Android
 
-      - name: Upload real Unity APK artifact
+      - name: Upload Unity Android artifact
+        if: steps.check_secret.outputs.configured == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: Volleyball3D-Unity-Android-APK
-          path: Builds/Android/*.apk
+          name: Volleyball3D-Unity-Android-${{ steps.pick_method.outputs.ext }}
+          path: Builds/Android/*.${{ steps.pick_method.outputs.ext }}
+          retention-days: 30
