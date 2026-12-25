@@ -37,3 +37,7 @@ google-services.json
 # OS files
 .DS_Store
 Thumbs.db
+
+# Node / Cloud Functions
+node_modules/
+backend/firebase/functions/lib/

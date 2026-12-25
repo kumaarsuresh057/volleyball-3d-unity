@@ -1,0 +1,43 @@
+name: Backend CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  functions-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend/firebase/functions
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: npm install
+      - run: npm test
+
+  csharp-static-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check C# brace and preprocessor balance
+        run: |
+          python3 - <<'EOF'
+          import glob, re, sys
+          files = sorted(glob.glob("**/*.cs", recursive=True))
+          failed = False
+          for f in files:
+              txt = open(f).read()
+              if txt.count("{") != txt.count("}"):
+                  print(f"Brace mismatch: {f}")
+                  failed = True
+              if len(re.findall(r"^\s*#if\b", txt, re.M)) != len(re.findall(r"^\s*#endif\b", txt, re.M)):
+                  print(f"#if/#endif mismatch: {f}")
+                  failed = True
+          print(f"Checked {len(files)} C# files.")
+          sys.exit(1 if failed else 0)
+          EOF

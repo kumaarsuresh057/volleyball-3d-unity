@@ -2,18 +2,12 @@ import { initializeApp } from "firebase-admin/app";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
+import { calculateEloDelta, selectQueueOpponent } from "./matchmakingMath";
 
 initializeApp();
 const db = getFirestore();
 
-const ELO_K_FACTOR = 32;
-const INITIAL_MMR_WINDOW = 250;
-const EXPANDED_MMR_WINDOW = 600;
-
-export function calculateEloDelta(winnerMmr: number, loserMmr: number, k = ELO_K_FACTOR): number {
-  const expectedWinner = 1 / (1 + Math.pow(10, (loserMmr - winnerMmr) / 400));
-  return Math.max(8, Math.round(k * (1 - expectedWinner)));
-}
+export { calculateEloDelta, selectQueueOpponent };
 
 /**
  * Triggered whenever a player joins `matchmaking_queue/{uid}`.
@@ -40,17 +34,17 @@ export const onQueueEntryCreated = onDocumentCreated("matchmaking_queue/{uid}", 
     .limit(25)
     .get();
 
-  const pickCandidate = (windowSize: number) =>
-    candidatesSnap.docs.find((doc) => {
-      if (doc.id === uid) return false;
-      const d = doc.data();
-      return Math.abs(Number(d.ratingMMR ?? 1000) - myMmr) <= windowSize;
-    });
+  const picked = selectQueueOpponent(
+    uid,
+    myMmr,
+    candidatesSnap.docs.map((doc) => ({
+      uid: doc.id,
+      ratingMMR: Number(doc.data().ratingMMR ?? 1000),
+    }))
+  );
+  if (!picked) return;
 
-  const matchDoc = pickCandidate(INITIAL_MMR_WINDOW) ?? pickCandidate(EXPANDED_MMR_WINDOW);
-  if (!matchDoc) return;
-
-  const oppUid = matchDoc.id;
+  const oppUid = picked.uid;
   const myRef = db.collection("matchmaking_queue").doc(uid);
   const oppRef = db.collection("matchmaking_queue").doc(oppUid);
   const matchRef = db.collection("matches").doc();
