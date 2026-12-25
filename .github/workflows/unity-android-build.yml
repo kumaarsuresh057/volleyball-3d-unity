@@ -24,14 +24,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - name: Check Unity license secret
+      - name: Check Unity license secrets
         id: check_secret
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         run: |
-          if [ -z "$UNITY_LICENSE" ]; then
+          if [ -z "$UNITY_LICENSE" ] || [ -z "$UNITY_EMAIL" ] || [ -z "$UNITY_PASSWORD" ]; then
             echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::UNITY_LICENSE secret is not set yet. Add it under Repo Settings -> Secrets and variables -> Actions to enable real Unity Android builds."
+            echo "::warning::Unity 6 Personal requires all three secrets (UNITY_LICENSE, UNITY_EMAIL, UNITY_PASSWORD) under Repo Settings -> Secrets and variables -> Actions."
           else
             echo "configured=true" >> "$GITHUB_OUTPUT"
           fi
