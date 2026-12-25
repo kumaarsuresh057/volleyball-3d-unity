@@ -24,40 +24,47 @@ namespace Volleyball3D.Editor
     /// </summary>
     public static class VolleyballSceneBuilder
     {
-        [MenuItem("Volleyball3D/Build Greybox 6v6 Scene")]
+        [MenuItem("Volleyball3D/Build 3D Stadium 6v6 Scene")]
         public static void BuildScene()
         {
-            // 1. Court
-            GameObject courtGo = new GameObject("Court");
-            CourtVisualizer court = courtGo.AddComponent<CourtVisualizer>();
-            court.BuildCourt();
+            // 1. Indoor 3D Stadium (hardwood texture, woven net, bleachers, crowd, floodlights, LED boards)
+            GameObject courtGo = new GameObject("StadiumArena");
+            ArenaBuilder arena = courtGo.AddComponent<ArenaBuilder>();
+            arena.BuildStadium();
 
-            // 2. Ball & Landing Marker
-            GameObject landingGo = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            landingGo.name = "LandingMarker";
-            landingGo.transform.localScale = new Vector3(0.9f, 0.01f, 0.9f);
-            Object.DestroyImmediate(landingGo.GetComponent<Collider>());
-            ApplyColor(landingGo, new Color(1f, 0.85f, 0.1f, 0.8f));
-
-            GameObject ballGo = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            ballGo.name = "Volleyball";
-            ballGo.transform.localScale = Vector3.one * (VolleyballConstants.BallRadius * 2f);
-            Object.DestroyImmediate(ballGo.GetComponent<Collider>());
-            ApplyColor(ballGo, new Color(1f, 0.96f, 0.86f));
-            VolleyballPhysics ballPhysics = ballGo.AddComponent<VolleyballPhysics>();
-            SetField(ballPhysics, "landingMarker", landingGo.transform);
-
-            // 3. Rosters (6 Home + 6 Away)
-            TeamRoster homeRoster = BuildRoster("HomeRoster", TeamSide.Home, new Color(0.14f, 0.45f, 0.95f));
-            TeamRoster awayRoster = BuildRoster("AwayRoster", TeamSide.Away, new Color(0.92f, 0.25f, 0.22f));
-
-            // 4. Match Manager & Bootstrap
+            // 2. Match Manager & Bootstrap (created early so VFX/Audio/Players can subscribe)
             GameObject mgrGo = new GameObject("MatchManager");
             MatchStateManager matchManager = mgrGo.AddComponent<MatchStateManager>();
             NetcodeMatchAdapter netcode = mgrGo.AddComponent<NetcodeMatchAdapter>();
             mgrGo.AddComponent<RelayLobbyManager>();
             GameBootstrap bootstrap = mgrGo.AddComponent<GameBootstrap>();
-            MatchAudioController audioCtrl = mgrGo.AddComponent<MatchAudioController>();
+            ProceduralSFXFactory sfx = mgrGo.AddComponent<ProceduralSFXFactory>();
+            sfx.SetMatchManager(matchManager);
+
+            // 3. Ball with panel texture, TrailRenderer, particle burst, hit-stop & Landing Marker
+            GameObject landingGo = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            landingGo.name = "LandingMarker";
+            landingGo.transform.localScale = new Vector3(0.95f, 0.01f, 0.95f);
+            Object.DestroyImmediate(landingGo.GetComponent<Collider>());
+            ApplyColor(landingGo, new Color(1f, 0.85f, 0.1f, 0.85f));
+
+            GameObject ballGo = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            ballGo.name = "Volleyball";
+            ballGo.transform.localScale = Vector3.one * (VolleyballConstants.BallRadius * 2f);
+            Object.DestroyImmediate(ballGo.GetComponent<Collider>());
+            VolleyballPhysics ballPhysics = ballGo.AddComponent<VolleyballPhysics>();
+            SetField(ballPhysics, "landingMarker", landingGo.transform);
+            BallVisualEffects ballVfx = ballGo.AddComponent<BallVisualEffects>();
+            ballVfx.SetMatchManager(matchManager);
+
+            // 4. Rosters (6 Home + 6 Away) with articulated 3D humanoid rigs
+            Color homeBlue = new Color(0.14f, 0.45f, 0.95f);
+            Color homeLibero = new Color(0.98f, 0.78f, 0.14f);
+            Color awayRed = new Color(0.92f, 0.25f, 0.22f);
+            Color awayLibero = new Color(0.15f, 0.85f, 0.82f);
+
+            TeamRoster homeRoster = BuildRoster("HomeRoster", TeamSide.Home, matchManager, homeBlue, homeLibero);
+            TeamRoster awayRoster = BuildRoster("AwayRoster", TeamSide.Away, matchManager, awayRed, awayLibero);
 
             SetField(matchManager, "ballPhysics", ballPhysics);
             SetField(matchManager, "homeRoster", homeRoster);
@@ -65,18 +72,17 @@ namespace Volleyball3D.Editor
             SetField(netcode, "matchManager", matchManager);
             SetField(bootstrap, "matchManager", matchManager);
             SetField(bootstrap, "netcodeAdapter", netcode);
-            SetField(audioCtrl, "matchManager", matchManager);
 
             // Auto Libero back-row swap controllers
-            LiberoSwapController homeLibero = homeRoster.gameObject.AddComponent<LiberoSwapController>();
-            SetField(homeLibero, "roster", homeRoster);
-            SetField(homeLibero, "matchManager", matchManager);
-            homeLibero.ConfigureColors(new Color(0.14f, 0.45f, 0.95f), new Color(0.98f, 0.78f, 0.14f));
+            LiberoSwapController homeLiberoCtrl = homeRoster.gameObject.AddComponent<LiberoSwapController>();
+            SetField(homeLiberoCtrl, "roster", homeRoster);
+            SetField(homeLiberoCtrl, "matchManager", matchManager);
+            homeLiberoCtrl.ConfigureColors(homeBlue, homeLibero);
 
-            LiberoSwapController awayLibero = awayRoster.gameObject.AddComponent<LiberoSwapController>();
-            SetField(awayLibero, "roster", awayRoster);
-            SetField(awayLibero, "matchManager", matchManager);
-            awayLibero.ConfigureColors(new Color(0.92f, 0.25f, 0.22f), new Color(0.15f, 0.85f, 0.82f));
+            LiberoSwapController awayLiberoCtrl = awayRoster.gameObject.AddComponent<LiberoSwapController>();
+            SetField(awayLiberoCtrl, "roster", awayRoster);
+            SetField(awayLiberoCtrl, "matchManager", matchManager);
+            awayLiberoCtrl.ConfigureColors(awayRed, awayLibero);
 
             // 5. AI Controllers (Home supports 5 AI teammates; Away runs 6 AI opponents)
             TeamAIController homeAI = BuildAI("HomeAI", TeamSide.Home, matchManager, ballPhysics, homeRoster);
@@ -84,13 +90,17 @@ namespace Volleyball3D.Editor
             SetField(bootstrap, "awayAI", awayAI);
             _ = homeAI;
 
-            // 6. Touch Controller
+            // 6. Touch Controller + 3D Serve Aim Arc Preview
             GameObject inputGo = new GameObject("TouchInput");
             MobileTouchController touch = inputGo.AddComponent<MobileTouchController>();
             SetField(touch, "controlledTeam", TeamSide.Home);
             SetField(touch, "matchManager", matchManager);
             SetField(touch, "ballPhysics", ballPhysics);
             SetField(touch, "controlledRoster", homeRoster);
+
+            GameObject arcGo = new GameObject("ServeAimArc");
+            AimArcPreview arc = arcGo.AddComponent<AimArcPreview>();
+            arc.Configure(matchManager, touch);
 
             // 7. Broadcast Camera
             Camera cam = Camera.main;
@@ -109,28 +119,28 @@ namespace Volleyball3D.Editor
             BuildUI(matchManager, touch);
 
             Selection.activeGameObject = mgrGo;
-            Debug.Log("[VolleyballSceneBuilder] Greybox 6v6 scene ready! Press Play and use WASD + Space + Left Shift (or on-screen touch controls).");
+            Debug.Log("[VolleyballSceneBuilder] 3D Stadium 6v6 scene ready! Press Play and use WASD + Space + Left Shift (or on-screen touch controls).");
         }
 
-        private static TeamRoster BuildRoster(string name, TeamSide side, Color jerseyColor)
+        private static TeamRoster BuildRoster(string name, TeamSide side, MatchStateManager mgr, Color jerseyColor, Color liberoColor)
         {
             GameObject root = new GameObject(name);
             TeamRoster roster = root.AddComponent<TeamRoster>();
             SetField(roster, "teamSide", side);
+
+            Color[] skinTones =
+            {
+                new Color(0.92f, 0.76f, 0.62f),
+                new Color(0.84f, 0.64f, 0.48f),
+                new Color(0.70f, 0.50f, 0.36f),
+                new Color(0.55f, 0.38f, 0.27f)
+            };
 
             var list = new List<PlayerController>(VolleyballConstants.PlayersPerTeam);
             for (int i = 0; i < VolleyballConstants.PlayersPerTeam; i++)
             {
                 GameObject playerGo = new GameObject($"{side}_P{i + 1}");
                 playerGo.transform.SetParent(root.transform, false);
-
-                GameObject body = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-                body.name = "Body";
-                body.transform.SetParent(playerGo.transform, false);
-                body.transform.localPosition = new Vector3(0f, 0.92f, 0f);
-                body.transform.localScale = new Vector3(0.55f, 0.92f, 0.55f);
-                Object.DestroyImmediate(body.GetComponent<Collider>());
-                ApplyColor(body, jerseyColor);
 
                 GameObject ring = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
                 ring.name = "ActiveIndicatorRing";
@@ -143,6 +153,10 @@ namespace Volleyball3D.Editor
 
                 PlayerController pc = playerGo.AddComponent<PlayerController>();
                 SetField(pc, "activeIndicatorRing", ring);
+
+                // Articulated 3D athlete rig (replaces greybox capsule)
+                ArticulatedPlayerVisual visual = playerGo.AddComponent<ArticulatedPlayerVisual>();
+                visual.Configure(mgr, jerseyColor, liberoColor, skinTones[i % skinTones.Length]);
                 list.Add(pc);
             }
 
